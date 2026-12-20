@@ -1,4 +1,4 @@
-.PHONY: init-dagster-home sync dev dev-docker up down test lint materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
+.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test lint check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
 
 export DAGSTER_HOME ?= $(CURDIR)/dagster_home
 
@@ -9,10 +9,16 @@ sync:
 	uv sync
 
 dev: | init-dagster-home
-	uv run dagster dev
+	uv run dagster dev -w workspace.yaml
+
+dev-workspace: | init-dagster-home
+	uv run dagster dev -w workspace.yaml
 
 dev-docker: | init-dagster-home
-	GRID_STORAGE_BACKEND=s3 GRID_WAREHOUSE_BACKEND=postgres uv run dagster dev
+	GRID_STORAGE_BACKEND=s3 GRID_WAREHOUSE_BACKEND=postgres uv run dagster dev -w workspace.yaml
+
+dev-grpc: | init-dagster-home
+	uv run dagster-webserver -w workspace.grpc.yaml -h 0.0.0.0 -p 3000
 
 up:
 	docker compose up -d --build --wait
@@ -24,7 +30,11 @@ test:
 	uv run pytest -v
 
 lint:
-	uv run ruff check src tests
+	uv run ruff check src tests services
+
+check-grpc:
+	uv run dagster api grpc-health-check -h localhost -p 4000
+	uv run dagster api grpc-health-check -h localhost -p 4001
 
 flake-ok:
 	curl -sf -X POST http://localhost:8001/admin/mode -H 'Content-Type: application/json' -d '{"mode":"ok","runs":["2026-11-23T00Z","2026-11-23T06Z","2026-11-23T12Z"]}' && echo

@@ -1,0 +1,7 @@
+load_from:
+  - python_module:
+      module_name: grid_platform.locations.market_ingestion
+      location_name: market_ingestion
+  - python_module:
+      module_name: grid_platform.locations.grid_analytics
+      location_name: grid_analytics

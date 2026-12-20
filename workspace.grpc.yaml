@@ -1,0 +1,9 @@
+load_from:
+  - grpc_server:
+      host: localhost
+      port: 4000
+      location_name: market_ingestion
+  - grpc_server:
+      host: localhost
+      port: 4001
+      location_name: grid_analytics

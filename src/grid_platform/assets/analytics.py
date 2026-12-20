@@ -3,10 +3,13 @@ from datetime import UTC, date, datetime
 import dagster as dg
 import pandas as pd
 
-from grid_platform.assets.esett import raw_esett_production_volumes
-from grid_platform.assets.open_meteo import raw_open_meteo_weather
 from grid_platform.partitions import DAILY_PARTITIONS
 from grid_platform.resources.warehouse import BaseWarehouseResource
+
+# Reference upstream ingestion assets by AssetKey (not Python function import) so the
+# grid_analytics code location stays decoupled from market_ingestion across gRPC boundaries.
+UPSTREAM_WEATHER_KEY = dg.AssetKey("raw_open_meteo_weather")
+UPSTREAM_VOLUMES_KEY = dg.AssetKey("raw_esett_production_volumes")
 
 CREATE_ANALYTICS_SQL = """
 CREATE TABLE IF NOT EXISTS analytics.sweden_temp_vs_generation_daily (
@@ -160,14 +163,14 @@ def compute_and_store_temp_generation_summary(
     partitions_def=DAILY_PARTITIONS,
     ins={
         "weather_ready": dg.AssetIn(
-            key=raw_open_meteo_weather.key,
+            key=UPSTREAM_WEATHER_KEY,
             dagster_type=dg.Nothing,
             partition_mapping=dg.MultiToSingleDimensionPartitionMapping(
                 partition_dimension_name="date"
             ),
         ),
         "volumes_ready": dg.AssetIn(
-            key=raw_esett_production_volumes.key,
+            key=UPSTREAM_VOLUMES_KEY,
             dagster_type=dg.Nothing,
             partition_mapping=dg.MultiToSingleDimensionPartitionMapping(
                 partition_dimension_name="date"

@@ -56,6 +56,67 @@ services:
       timeout: 5s
       retries: 10
 
+  code-market-ingestion:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-code-market-ingestion
+    command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "-m", "grid_platform.locations.market_ingestion"]
+    environment:
+      GRID_STORAGE_BACKEND: s3
+      GRID_WAREHOUSE_BACKEND: postgres
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: grid-landing
+      AWS_ACCESS_KEY_ID: grid-access-key
+      AWS_SECRET_ACCESS_KEY: grid-secret-key
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: grid_warehouse
+      PGUSER: grid
+      PGPASSWORD: grid
+      FLAKY_FEED_URL: http://flaky-feed:8000
+      ALERT_WEBHOOK_URL: http://webhook-receiver:8000/alerts
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      flaky-feed:
+        condition: service_healthy
+      webhook-receiver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  code-grid-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-code-grid-analytics
+    command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4001", "-m", "grid_platform.locations.grid_analytics"]
+    environment:
+      GRID_WAREHOUSE_BACKEND: postgres
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: grid_warehouse
+      PGUSER: grid
+      PGPASSWORD: grid
+    ports:
+      - "4001:4001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4001"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
 volumes:
   postgres_data:
   seaweedfs_data:

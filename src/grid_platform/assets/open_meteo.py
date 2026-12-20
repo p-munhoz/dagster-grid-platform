@@ -1,23 +1,18 @@
 import json
-from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import dagster as dg
 import pandas as pd
 
-from grid_platform.config import LoadConfig
+from grid_platform.factory import SourceSpec, build_ingestion_assets
 from grid_platform.partitions import (
     OPEN_METEO_PARTITIONS,
     WEATHER_SITES,
     parse_multi_partition_key,
 )
 from grid_platform.resources.open_meteo import OpenMeteoClientResource
-from grid_platform.resources.storage import BaseStorageResource
-from grid_platform.resources.warehouse import BaseWarehouseResource
 from grid_platform.settings import PARIS_TZ, expected_paris_utc_grid, paris_day_utc_window
-
-SOURCE_NAME = "open_meteo"
-DATASET_NAME = "hourly_weather"
 
 CREATE_OPEN_METEO_SQL = """
 CREATE TABLE IF NOT EXISTS raw.open_meteo_hourly_weather (
@@ -50,20 +45,17 @@ def _extract_site_and_date(context: dg.AssetExecutionContext) -> tuple[str, date
     return dims["site"], date.fromisoformat(dims["date"])
 
 
-@dg.asset(
-    group_name="open_meteo",
-    kinds={"python", "json"},
-    partitions_def=OPEN_METEO_PARTITIONS,
-    description=(
-        "Verbatim Open-Meteo Archive JSON covering [delivery_date - 1d, delivery_date] UTC "
-        "so Europe/Paris midnight boundaries slice cleanly."
-    ),
-)
-def landing_open_meteo_weather(
+def _resolve_open_meteo_scope(
     context: dg.AssetExecutionContext,
-    storage: BaseStorageResource,
+) -> tuple[str, date, list[Any]]:
+    site, delivery_date = _extract_site_and_date(context)
+    return f"site={site}", delivery_date, [site, delivery_date]
+
+
+def _fetch_open_meteo(
+    context: dg.AssetExecutionContext,
     open_meteo: OpenMeteoClientResource,
-) -> dg.MaterializeResult:
+) -> tuple[str, dict[str, Any]]:
     site, delivery_date = _extract_site_and_date(context)
     latitude, longitude = WEATHER_SITES[site]
     fetch_start = (delivery_date - timedelta(days=1)).isoformat()
@@ -81,64 +73,16 @@ def landing_open_meteo_weather(
         run_id=context.run.run_id,
         job_name=context.job_name,
     )
-    fetched_at_utc = datetime.now(UTC)
-
-    output_uri = storage.write_landing_text(
-        source=SOURCE_NAME,
-        dataset=DATASET_NAME,
-        scope_key=f"site={site}",
-        delivery_date=delivery_date,
-        raw_body=raw_body,
-        fetched_at_utc=fetched_at_utc,
-    )
-
     payload = json.loads(raw_body)
-    hourly_times = payload.get("hourly", {}).get("time", [])
-    return dg.MaterializeResult(
-        metadata={
-            "site": site,
-            "delivery_date": delivery_date.isoformat(),
-            "fetched_at_utc": fetched_at_utc.isoformat(),
-            "raw_hours": len(hourly_times),
-            "bytes": len(raw_body.encode("utf-8")),
-            "landing_uri": output_uri,
-        }
-    )
+    return raw_body, {"site": site, "raw_hours": len(payload.get("hourly", {}).get("time", []))}
 
 
-@dg.asset(
-    deps=[landing_open_meteo_weather],
-    group_name="open_meteo",
-    kinds={"python", "sql"},
-    partitions_def=OPEN_METEO_PARTITIONS,
-    output_required=False,
-    check_specs=[
-        dg.AssetCheckSpec(
-            name="open_meteo_expected_hourly_count",
-            asset="raw_open_meteo_weather",
-            blocking=True,
-            description=(
-                "Verify Europe/Paris hourly count (23, 24, or 25) and non-null temperature/"
-                "pressure before writing raw.open_meteo_hourly_weather."
-            ),
-        )
-    ],
-    description=(
-        "Slice Open-Meteo UTC timestamps to the Europe/Paris day, validate inline, and load "
-        "raw.open_meteo_hourly_weather."
-    ),
-)
-def raw_open_meteo_weather(
+def _parse_open_meteo(
+    raw_text: str,
     context: dg.AssetExecutionContext,
-    config: LoadConfig,
-    storage: BaseStorageResource,
-    warehouse: BaseWarehouseResource,
-) -> Iterator[dg.MaterializeResult | dg.AssetCheckResult]:
+    fetched_at_utc: datetime,
+) -> tuple[pd.DataFrame, bool, dict[str, Any]]:
     site, delivery_date = _extract_site_and_date(context)
-    landing_name, fetched_at_utc, raw_text = storage.read_latest_landing_text(
-        SOURCE_NAME, DATASET_NAME, f"site={site}", delivery_date
-    )
-
     payload = json.loads(raw_text)
     hourly = payload.get("hourly", {})
     times = hourly.get("time", [])
@@ -189,65 +133,53 @@ def raw_open_meteo_weather(
     contract_passed = (
         actual_grid == expected_grid and actual_hours == len(expected_grid) and null_core == 0
     )
-
-    stats = {"rows_deleted": 0, "rows_inserted": 0, "total_table_rows": None}
-    if contract_passed:
-        stats = warehouse.replace_slice(
-            schema="raw",
-            table="open_meteo_hourly_weather",
-            create_table_sql=CREATE_OPEN_METEO_SQL,
-            delete_where_sql="site = ? AND delivery_date = ?",
-            delete_params=[site, delivery_date],
-            columns=OPEN_METEO_COLUMNS,
-            df=df,
-        )
-    else:
-        context.log.error(
-            f"Blocking Open-Meteo contract failed for {site}|{delivery_date.isoformat()} "
-            f"(actual={actual_hours}, expected={expected_hours}, null_core={null_core}); "
-            "skipped warehouse write."
-        )
-
     avg_temp = (
         round(float(df["temperature_2m_c"].mean()), 2)
         if actual_hours and df["temperature_2m_c"].notna().any()
         else None
     )
-    preview_md = (
-        df[["site", "timestamp_utc", "temperature_2m_c", "surface_pressure_hpa"]]
-        .head(config.preview_rows)
-        .to_markdown(index=False)
-        if actual_hours
-        else "_No valid weather rows parsed._"
-    )
-
-    check_result = dg.AssetCheckResult(
-        check_name="open_meteo_expected_hourly_count",
-        passed=contract_passed,
-        severity=dg.AssetCheckSeverity.ERROR,
-        metadata={
+    return (
+        df,
+        contract_passed,
+        {
+            "site": site,
             "actual_hours": actual_hours,
             "expected_hours": expected_hours,
             "null_core_values": null_core,
-            "warehouse_written": contract_passed,
-        },
-    )
-    if not contract_passed:
-        yield check_result
-        return
-
-    yield dg.MaterializeResult(
-        metadata={
-            "site": site,
-            "delivery_date": delivery_date.isoformat(),
-            "source_landing_file": landing_name,
-            "row_count": actual_hours,
-            "expected_hours": expected_hours,
             "avg_temperature_2m_c": avg_temp,
-            "warehouse_written": contract_passed,
-            **stats,
-            "warehouse_target": warehouse.target_description(),
-            "preview": dg.MetadataValue.md(preview_md),
         },
-        check_results=[check_result],
     )
+
+
+OPEN_METEO_SPEC = SourceSpec(
+    source="open_meteo",
+    dataset="hourly_weather",
+    group_name="open_meteo",
+    landing_asset_name="landing_open_meteo_weather",
+    raw_asset_name="raw_open_meteo_weather",
+    partitions_def=OPEN_METEO_PARTITIONS,
+    client_resource_key="open_meteo",
+    table_name="open_meteo_hourly_weather",
+    create_table_sql=CREATE_OPEN_METEO_SQL,
+    columns=OPEN_METEO_COLUMNS,
+    delete_where_sql="site = ? AND delivery_date = ?",
+    check_name="open_meteo_expected_hourly_count",
+    check_description=(
+        "Verify Europe/Paris hourly count (23, 24, or 25) and non-null temperature/pressure "
+        "before writing raw.open_meteo_hourly_weather."
+    ),
+    resolve_scope=_resolve_open_meteo_scope,
+    fetch_raw=_fetch_open_meteo,
+    parse_and_validate=_parse_open_meteo,
+    landing_description=(
+        "Verbatim Open-Meteo Archive JSON covering [delivery_date - 1d, delivery_date] UTC "
+        "so Europe/Paris midnight boundaries slice cleanly."
+    ),
+    raw_description=(
+        "Slice Open-Meteo UTC timestamps to the Europe/Paris day, validate inline, and load "
+        "raw.open_meteo_hourly_weather."
+    ),
+    preview_columns=["site", "timestamp_utc", "temperature_2m_c", "surface_pressure_hpa"],
+)
+
+landing_open_meteo_weather, raw_open_meteo_weather = build_ingestion_assets(OPEN_METEO_SPEC)
