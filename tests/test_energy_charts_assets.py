@@ -3,9 +3,17 @@ from pathlib import Path
 
 import dagster as dg
 import duckdb
-import pytest
+import httpx
 
-from grid_platform.assets import energy_charts
+from grid_platform.assets.energy_charts import (
+    landing_energy_charts_spot_prices,
+    raw_energy_charts_spot_prices,
+)
+from grid_platform.resources.energy_charts import EnergyChartsClientResource
+from grid_platform.resources.http_audit import HttpAuditResource
+from grid_platform.resources.scope import RunScopeResource
+from grid_platform.resources.storage import LocalStorageResource
+from grid_platform.resources.warehouse import DuckDBWarehouseResource
 
 
 def _raw_payload_text(first_price: float) -> str:
@@ -20,40 +28,46 @@ def _raw_payload_text(first_price: float) -> str:
     return json.dumps(payload, separators=(",", ":")) + "\n"
 
 
-def test_landing_preserves_revisions_and_raw_load_is_idempotent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_real_energy_charts_client_preserves_revisions_and_is_idempotent(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("GRID_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("GRID_TARGET_DATE", "2026-12-01")
+    storage = LocalStorageResource(base_dir=str(tmp_path))
+    warehouse = DuckDBWarehouseResource(db_path=str(tmp_path / "warehouse" / "grid.duckdb"))
+    rev1, rev2 = _raw_payload_text(120.5), _raw_payload_text(125.0)
+    revisions = iter([rev1, rev2])
 
-    revisions = iter([_raw_payload_text(120.5), _raw_payload_text(125.0)])
-    seen_bodies: list[str] = []
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/price"
+        assert request.url.params["bzn"] == "FR"
+        return httpx.Response(200, text=next(revisions))
 
-    def _fake_fetch(bidding_zone: str, delivery_date: str) -> str:
-        body = next(revisions)
-        seen_bodies.append(body)
-        return body
+    class _MockHttpAudit(HttpAuditResource):
+        def create_base_transport(self) -> httpx.BaseTransport:
+            return httpx.MockTransport(_handler)
 
-    monkeypatch.setattr(energy_charts, "fetch_energy_charts_prices_raw", _fake_fetch)
+    http_audit = _MockHttpAudit(storage=storage)
+    real_client = EnergyChartsClientResource(http_audit=http_audit)
 
-    assets = [
-        energy_charts.landing_energy_charts_spot_prices,
-        energy_charts.raw_energy_charts_spot_prices,
-    ]
+    assets = [landing_energy_charts_spot_prices, raw_energy_charts_spot_prices]
+    resources = {
+        "run_scope": RunScopeResource(delivery_date="2026-12-01", energy_charts_bzn="FR"),
+        "storage": storage,
+        "warehouse": warehouse,
+        "energy_charts": real_client,
+    }
 
-    assert dg.materialize(assets).success
-    assert dg.materialize(assets).success
+    assert dg.materialize(assets, resources=resources).success
+    assert dg.materialize(assets, resources=resources).success
 
     landing_dir = (
         tmp_path / "landing" / "energy_charts" / "spot_prices" / "bzn=FR" / "date=2026-12-01"
     )
     landing_files = sorted(landing_dir.glob("*.json"))
     assert len(landing_files) == 2
-    assert landing_files[0].read_text(encoding="utf-8") == seen_bodies[0]
-    assert landing_files[1].read_text(encoding="utf-8") == seen_bodies[1]
+    assert landing_files[0].read_text(encoding="utf-8") == rev1
+    assert landing_files[1].read_text(encoding="utf-8") == rev2
 
-    db_path = tmp_path / "warehouse" / "grid.duckdb"
-    with duckdb.connect(str(db_path), read_only=True) as con:
+    with duckdb.connect(str(warehouse.resolved_path()), read_only=True) as con:
         rows = con.execute(
             """
             SELECT bidding_zone, delivery_date, price_eur_mwh, resolution_minutes
@@ -63,30 +77,28 @@ def test_landing_preserves_revisions_and_raw_load_is_idempotent(
         ).fetchall()
 
     assert len(rows) == 4
-    assert rows[0][0] == "FR"
+    assert rows[0] == ("FR", rows[0][1], 125.0, 15)
     assert str(rows[0][1]) == "2026-12-01"
-    assert rows[0][2] == 125.0
     assert rows[2][2] is None
     assert rows[3][2] == -5.25
-    assert rows[0][3] == 15
 
 
-def test_resolve_target_date_defaults_from_dagster_run_timestamp(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_run_scope_defaults_from_dagster_run_timestamp(monkeypatch) -> None:
     from datetime import UTC, datetime, timedelta
 
-    from grid_platform.settings import PARIS_TZ, resolve_target_date
+    from grid_platform.settings import PARIS_TZ
 
     monkeypatch.delenv("GRID_TARGET_DATE", raising=False)
     resolved: list[object] = []
 
     @dg.asset
-    def _probe(context: dg.AssetExecutionContext) -> None:
-        resolved.append(resolve_target_date(context))
+    def _probe(context: dg.AssetExecutionContext, run_scope: RunScopeResource) -> None:
+        resolved.append(run_scope.resolve_delivery_date(context))
 
     with dg.instance_for_test() as instance:
-        assert dg.materialize([_probe], instance=instance).success
+        assert dg.materialize(
+            [_probe], resources={"run_scope": RunScopeResource()}, instance=instance
+        ).success
 
     expected_yesterday = (datetime.now(UTC).astimezone(PARIS_TZ) - timedelta(days=1)).date()
     assert resolved == [expected_yesterday]
