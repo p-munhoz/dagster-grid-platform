@@ -1,4 +1,4 @@
-.PHONY: init-dagster-home sync dev test lint materialize-dst backfill-autumn materialize-exp16 check-db check-http-audit
+.PHONY: init-dagster-home sync dev test lint materialize-dst backfill-autumn materialize-exp16 materialize-part4 check-db check-http-audit
 
 export DAGSTER_HOME ?= $(CURDIR)/dagster_home
 
@@ -28,8 +28,14 @@ backfill-autumn: | init-dagster-home
 materialize-exp16: | init-dagster-home
 	uv run dagster asset materialize --select 'landing_esett_production_volumes,raw_esett_production_volumes' --partition '2026-11-23|FI' -m grid_platform.definitions
 
+materialize-part4: | init-dagster-home
+	uv run dagster asset materialize --select 'landing_elexon_generation,raw_elexon_generation' --partition '2026-12-06' -m grid_platform.definitions
+	uv run dagster asset materialize --select 'landing_open_meteo_weather,raw_open_meteo_weather' --partition '2026-11-23|stockholm' -m grid_platform.definitions
+	uv run dagster asset materialize --select 'landing_esett_production_volumes,raw_esett_production_volumes' --partition '2026-11-23|SE3' -m grid_platform.definitions
+	uv run dagster asset materialize --select 'sweden_temp_vs_generation_daily' --partition '2026-11-23' -m grid_platform.definitions
+
 check-db:
-	uv run python -c "import duckdb; con = duckdb.connect('data/warehouse/grid.duckdb', read_only=True); print('--- Energy-Charts ---'); print(con.sql('SELECT bidding_zone, delivery_date, COUNT(*) AS rows, ROUND(MIN(price_eur_mwh), 2) AS min_eur, ROUND(MAX(price_eur_mwh), 2) AS max_eur FROM raw.energy_charts_spot_prices GROUP BY ALL ORDER BY delivery_date').fetchdf().to_string(index=False)); print('\n--- eSett EXP14 ---'); print(con.sql('SELECT mba, delivery_date, COUNT(*) AS rows, ROUND(MIN(imbl_sales_price), 2) AS min_eur, ROUND(MAX(imbl_sales_price), 2) AS max_eur FROM raw.esett_imbalance_prices GROUP BY ALL ORDER BY delivery_date').fetchdf().to_string(index=False)); print('\n--- eSett EXP16 ---'); print(con.sql('SELECT mba, delivery_date, COUNT(*) AS rows, ROUND(AVG(wind), 1) AS avg_wind_mw, ROUND(AVG(total), 1) AS avg_total_mw FROM raw.esett_production_volumes GROUP BY ALL ORDER BY delivery_date').fetchdf().to_string(index=False))"
+	uv run python -c "import duckdb; con = duckdb.connect('data/warehouse/grid.duckdb', read_only=True); tables = [r[0] + '.' + r[1] for r in con.execute(\"SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema IN ('raw', 'analytics') ORDER BY 1, 2\").fetchall()]; print('Tables:', tables); [print(f'\n--- {t} ---\n' + con.sql(f'SELECT * FROM {t} LIMIT 5').fetchdf().to_string(index=False)) for t in tables]"
 
 check-http-audit:
 	uv run python -c "import json; from pathlib import Path; files = sorted(Path('data/http_audit').rglob('*.jsonl')); print(f'{len(files)} audit file(s)'); [print(f.parent.name + '/' + f.name, [(e['method'], e['status_code'], e['elapsed_ms'], e['url']) for e in (json.loads(line) for line in f.read_text().splitlines() if line.strip())]) for f in files[-6:]]"

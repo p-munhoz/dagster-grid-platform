@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 
 import dagster as dg
@@ -9,7 +10,13 @@ from grid_platform.partitions import ESETT_PARTITIONS, parse_multi_partition_key
 from grid_platform.resources.esett import ESettClientResource
 from grid_platform.resources.storage import BaseStorageResource
 from grid_platform.resources.warehouse import BaseWarehouseResource
-from grid_platform.settings import PARIS_TZ, paris_day_utc_window, to_snake_case
+from grid_platform.settings import (
+    PARIS_TZ,
+    expected_paris_intervals,
+    expected_paris_utc_grid,
+    paris_day_utc_window,
+    to_snake_case,
+)
 
 SOURCE_NAME = "esett"
 PRICES_DATASET = "imbalance_prices"
@@ -103,18 +110,14 @@ def _extract_esett_partition(context: dg.AssetExecutionContext) -> tuple[str, da
 
 def _parse_esett_records(
     raw_text: str,
-    mba: str,
     delivery_date: date,
     fetched_at_utc: datetime,
     numeric_columns: list[str],
-    endpoint_label: str,
+    all_columns: list[str],
 ) -> pd.DataFrame:
     records: list[dict] = json.loads(raw_text)
     if not records:
-        raise ValueError(
-            f"Empty eSett {endpoint_label} response for MBA={mba} on {delivery_date.isoformat()}. "
-            f"Check EIC code resolution or settlement publication lag."
-        )
+        return pd.DataFrame(columns=all_columns)
 
     normalized_rows = [{to_snake_case(k): v for k, v in row.items()} for row in records]
     raw_df = pd.DataFrame(normalized_rows)
@@ -126,10 +129,7 @@ def _parse_esett_records(
     raw_df = raw_df.loc[mask].reset_index(drop=True)
     timestamps_utc = timestamps_utc.loc[mask].reset_index(drop=True)
     if raw_df.empty:
-        raise ValueError(
-            f"No eSett {endpoint_label} intervals inside Europe/Paris window for "
-            f"MBA={mba} on {delivery_date.isoformat()}"
-        )
+        return pd.DataFrame(columns=all_columns)
 
     timestamps_paris = timestamps_utc.dt.tz_convert(PARIS_TZ)
     df = pd.DataFrame(
@@ -204,9 +204,21 @@ def landing_esett_imbalance_prices(
     kinds={"python", "sql"},
     partitions_def=ESETT_PARTITIONS,
     backfill_policy=dg.BackfillPolicy.multi_run(max_partitions_per_run=1),
+    output_required=False,
+    check_specs=[
+        dg.AssetCheckSpec(
+            name="esett_imbalance_prices_expected_interval_count",
+            asset="raw_esett_imbalance_prices",
+            blocking=True,
+            description=(
+                "Verify every Europe/Paris 15-minute interval (92, 96, or 100) is present "
+                "before updating raw.esett_imbalance_prices."
+            ),
+        )
+    ],
     description=(
-        "Parse eSett EXP14 landing JSON aligned to Europe/Paris and load "
-        "raw.esett_imbalance_prices."
+        "Parse eSett EXP14 landing JSON aligned to Europe/Paris, validate interval completeness "
+        "inline, and load raw.esett_imbalance_prices."
     ),
 )
 def raw_esett_imbalance_prices(
@@ -214,7 +226,7 @@ def raw_esett_imbalance_prices(
     config: LoadConfig,
     storage: BaseStorageResource,
     warehouse: BaseWarehouseResource,
-) -> dg.MaterializeResult:
+) -> Iterator[dg.MaterializeResult | dg.AssetCheckResult]:
     mba, delivery_date = _extract_esett_partition(context)
     landing_name, fetched_at_utc, raw_text = storage.read_latest_landing_text(
         SOURCE_NAME, PRICES_DATASET, f"mba={mba}", delivery_date
@@ -222,30 +234,65 @@ def raw_esett_imbalance_prices(
 
     df = _parse_esett_records(
         raw_text=raw_text,
-        mba=mba,
         delivery_date=delivery_date,
         fetched_at_utc=fetched_at_utc,
         numeric_columns=ESETT_PRICES_NUMERIC_COLUMNS,
-        endpoint_label="EXP14",
+        all_columns=ESETT_PRICES_COLUMNS,
     )
 
-    stats = warehouse.replace_slice(
-        schema="raw",
-        table="esett_imbalance_prices",
-        create_table_sql=CREATE_ESETT_PRICES_SQL,
-        delete_where_sql="mba = ? AND delivery_date = ?",
-        delete_params=[mba, delivery_date],
-        columns=ESETT_PRICES_COLUMNS,
-        df=df,
-    )
+    actual_rows = len(df)
+    expected_rows = expected_paris_intervals(delivery_date, resolution_minutes=15)
+    expected_grid = expected_paris_utc_grid(delivery_date, resolution_minutes=15)
+    actual_grid = {ts.to_pydatetime().astimezone(UTC) for ts in df["timestamp_utc"]}
+    contract_passed = actual_grid == expected_grid and actual_rows == len(expected_grid)
 
-    sales_non_null = df["imbl_sales_price"].dropna()
-    return dg.MaterializeResult(
+    stats = {"rows_deleted": 0, "rows_inserted": 0, "total_table_rows": None}
+    if contract_passed:
+        stats = warehouse.replace_slice(
+            schema="raw",
+            table="esett_imbalance_prices",
+            create_table_sql=CREATE_ESETT_PRICES_SQL,
+            delete_where_sql="mba = ? AND delivery_date = ?",
+            delete_params=[mba, delivery_date],
+            columns=ESETT_PRICES_COLUMNS,
+            df=df,
+        )
+    else:
+        context.log.error(
+            f"Blocking eSett EXP14 contract failed for {mba}|{delivery_date.isoformat()} "
+            f"(actual={actual_rows}, expected={expected_rows}); skipped warehouse write."
+        )
+
+    sales_non_null = df["imbl_sales_price"].dropna() if actual_rows else pd.Series(dtype="float64")
+    preview_md = (
+        df[["mba", "timestamp_utc", "imbl_sales_price", "up_reg_price", "down_reg_price"]]
+        .head(config.preview_rows)
+        .to_markdown(index=False)
+        if actual_rows
+        else "_No valid eSett EXP14 rows parsed._"
+    )
+    check_result = dg.AssetCheckResult(
+        check_name="esett_imbalance_prices_expected_interval_count",
+        passed=contract_passed,
+        severity=dg.AssetCheckSeverity.ERROR,
+        metadata={
+            "actual_intervals": actual_rows,
+            "expected_intervals": expected_rows,
+            "warehouse_written": contract_passed,
+        },
+    )
+    if not contract_passed:
+        yield check_result
+        return
+
+    yield dg.MaterializeResult(
         metadata={
             "mba": mba,
             "delivery_date": delivery_date.isoformat(),
             "source_landing_file": landing_name,
-            "row_count": len(df),
+            "row_count": actual_rows,
+            "expected_intervals": expected_rows,
+            "warehouse_written": contract_passed,
             "min_imbl_sales_price": float(sales_non_null.min())
             if not sales_non_null.empty
             else None,
@@ -254,12 +301,9 @@ def raw_esett_imbalance_prices(
             else None,
             **stats,
             "warehouse_target": warehouse.target_description(),
-            "preview": dg.MetadataValue.md(
-                df[["mba", "timestamp_utc", "imbl_sales_price", "up_reg_price", "down_reg_price"]]
-                .head(config.preview_rows)
-                .to_markdown(index=False)
-            ),
-        }
+            "preview": dg.MetadataValue.md(preview_md),
+        },
+        check_results=[check_result],
     )
 
 
@@ -322,9 +366,21 @@ def landing_esett_production_volumes(
     kinds={"python", "sql"},
     partitions_def=ESETT_PARTITIONS,
     backfill_policy=dg.BackfillPolicy.multi_run(max_partitions_per_run=1),
+    output_required=False,
+    check_specs=[
+        dg.AssetCheckSpec(
+            name="esett_production_volumes_expected_interval_count",
+            asset="raw_esett_production_volumes",
+            blocking=True,
+            description=(
+                "Verify every Europe/Paris 15-minute interval (92, 96, or 100) is present "
+                "before updating raw.esett_production_volumes."
+            ),
+        )
+    ],
     description=(
-        "Parse eSett EXP16 landing JSON aligned to Europe/Paris and load "
-        "raw.esett_production_volumes."
+        "Parse eSett EXP16 landing JSON aligned to Europe/Paris, validate interval completeness "
+        "inline, and load raw.esett_production_volumes."
     ),
 )
 def raw_esett_production_volumes(
@@ -332,7 +388,7 @@ def raw_esett_production_volumes(
     config: LoadConfig,
     storage: BaseStorageResource,
     warehouse: BaseWarehouseResource,
-) -> dg.MaterializeResult:
+) -> Iterator[dg.MaterializeResult | dg.AssetCheckResult]:
     mba, delivery_date = _extract_esett_partition(context)
     landing_name, fetched_at_utc, raw_text = storage.read_latest_landing_text(
         SOURCE_NAME, VOLUMES_DATASET, f"mba={mba}", delivery_date
@@ -340,31 +396,66 @@ def raw_esett_production_volumes(
 
     df = _parse_esett_records(
         raw_text=raw_text,
-        mba=mba,
         delivery_date=delivery_date,
         fetched_at_utc=fetched_at_utc,
         numeric_columns=ESETT_VOLUMES_NUMERIC_COLUMNS,
-        endpoint_label="EXP16",
+        all_columns=ESETT_VOLUMES_COLUMNS,
     )
 
-    stats = warehouse.replace_slice(
-        schema="raw",
-        table="esett_production_volumes",
-        create_table_sql=CREATE_ESETT_VOLUMES_SQL,
-        delete_where_sql="mba = ? AND delivery_date = ?",
-        delete_params=[mba, delivery_date],
-        columns=ESETT_VOLUMES_COLUMNS,
-        df=df,
-    )
+    actual_rows = len(df)
+    expected_rows = expected_paris_intervals(delivery_date, resolution_minutes=15)
+    expected_grid = expected_paris_utc_grid(delivery_date, resolution_minutes=15)
+    actual_grid = {ts.to_pydatetime().astimezone(UTC) for ts in df["timestamp_utc"]}
+    contract_passed = actual_grid == expected_grid and actual_rows == len(expected_grid)
 
-    wind_non_null = df["wind"].dropna()
-    total_non_null = df["total"].dropna()
-    return dg.MaterializeResult(
+    stats = {"rows_deleted": 0, "rows_inserted": 0, "total_table_rows": None}
+    if contract_passed:
+        stats = warehouse.replace_slice(
+            schema="raw",
+            table="esett_production_volumes",
+            create_table_sql=CREATE_ESETT_VOLUMES_SQL,
+            delete_where_sql="mba = ? AND delivery_date = ?",
+            delete_params=[mba, delivery_date],
+            columns=ESETT_VOLUMES_COLUMNS,
+            df=df,
+        )
+    else:
+        context.log.error(
+            f"Blocking eSett EXP16 contract failed for {mba}|{delivery_date.isoformat()} "
+            f"(actual={actual_rows}, expected={expected_rows}); skipped warehouse write."
+        )
+
+    wind_non_null = df["wind"].dropna() if actual_rows else pd.Series(dtype="float64")
+    total_non_null = df["total"].dropna() if actual_rows else pd.Series(dtype="float64")
+    preview_md = (
+        df[["mba", "timestamp_utc", "hydro", "nuclear", "wind", "total"]]
+        .head(config.preview_rows)
+        .to_markdown(index=False)
+        if actual_rows
+        else "_No valid eSett EXP16 rows parsed._"
+    )
+    check_result = dg.AssetCheckResult(
+        check_name="esett_production_volumes_expected_interval_count",
+        passed=contract_passed,
+        severity=dg.AssetCheckSeverity.ERROR,
+        metadata={
+            "actual_intervals": actual_rows,
+            "expected_intervals": expected_rows,
+            "warehouse_written": contract_passed,
+        },
+    )
+    if not contract_passed:
+        yield check_result
+        return
+
+    yield dg.MaterializeResult(
         metadata={
             "mba": mba,
             "delivery_date": delivery_date.isoformat(),
             "source_landing_file": landing_name,
-            "row_count": len(df),
+            "row_count": actual_rows,
+            "expected_intervals": expected_rows,
+            "warehouse_written": contract_passed,
             "avg_wind_mw": round(float(wind_non_null.mean()), 2)
             if not wind_non_null.empty
             else None,
@@ -373,10 +464,7 @@ def raw_esett_production_volumes(
             else None,
             **stats,
             "warehouse_target": warehouse.target_description(),
-            "preview": dg.MetadataValue.md(
-                df[["mba", "timestamp_utc", "hydro", "nuclear", "wind", "total"]]
-                .head(config.preview_rows)
-                .to_markdown(index=False)
-            ),
-        }
+            "preview": dg.MetadataValue.md(preview_md),
+        },
+        check_results=[check_result],
     )

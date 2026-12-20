@@ -33,6 +33,17 @@ ESETT_PARTITIONS = dg.MultiPartitionsDefinition(
     }
 )
 
+WEATHER_SITES: dict[str, tuple[float, float]] = {
+    "berlin": (52.5200, 13.4050),
+    "stockholm": (59.3293, 18.0686),
+}
+OPEN_METEO_PARTITIONS = dg.MultiPartitionsDefinition(
+    {
+        "date": DAILY_PARTITIONS,
+        "site": dg.StaticPartitionsDefinition(sorted(WEATHER_SITES.keys())),
+    }
+)
+
 
 def parse_multi_partition_key(
     key: str | dg.MultiPartitionKey,

@@ -30,7 +30,7 @@ class BaseWarehouseResource(dg.ConfigurableResource, ABC):
 
     @abstractmethod
     def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
-        """Execute a read-only SQL query and return a DataFrame."""
+        """Execute a read-only SQL query and return a pandas DataFrame."""
 
     @abstractmethod
     def table_exists(self, schema: str, table: str) -> bool:

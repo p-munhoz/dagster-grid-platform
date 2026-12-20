@@ -1,8 +1,10 @@
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import dagster as dg
 
@@ -49,6 +51,18 @@ class BaseStorageResource(dg.ConfigurableResource, ABC):
         extension: str = "json",
     ) -> tuple[str, datetime, str]:
         """Return (object_name, fetched_at_utc, raw_body) for the newest snapshot covering date."""
+
+    @abstractmethod
+    @contextmanager
+    def open_latest_landing_stream(
+        self,
+        source: str,
+        dataset: str,
+        scope_key: str,
+        delivery_date: date,
+        extension: str = "xml",
+    ) -> Iterator[tuple[str, datetime, BinaryIO]]:
+        """Yield (object_name, fetched_at_utc, binary_stream) for incremental parsing."""
 
     @abstractmethod
     def write_http_audit_jsonl(
@@ -183,6 +197,23 @@ class LocalStorageResource(BaseStorageResource):
         scope_root = self._scope_landing_root(source, dataset, scope_key)
         rel_name = str(latest.relative_to(scope_root))
         return rel_name, fetched_at_utc, latest.read_text(encoding="utf-8")
+
+    @contextmanager
+    def open_latest_landing_stream(
+        self,
+        source: str,
+        dataset: str,
+        scope_key: str,
+        delivery_date: date,
+        extension: str = "xml",
+    ) -> Iterator[tuple[str, datetime, BinaryIO]]:
+        latest, fetched_at_utc = self._find_latest_landing_file(
+            source, dataset, scope_key, delivery_date, extension=extension
+        )
+        scope_root = self._scope_landing_root(source, dataset, scope_key)
+        rel_name = str(latest.relative_to(scope_root))
+        with latest.open("rb") as handle:
+            yield rel_name, fetched_at_utc, handle
 
     def write_http_audit_jsonl(
         self,
