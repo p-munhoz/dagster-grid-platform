@@ -28,6 +28,14 @@ class BaseWarehouseResource(dg.ConfigurableResource, ABC):
     ) -> dict[str, int]:
         """Atomically replace a slice of rows using DELETE + chunked INSERT."""
 
+    @abstractmethod
+    def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
+        """Execute a read-only SQL query and return a DataFrame."""
+
+    @abstractmethod
+    def table_exists(self, schema: str, table: str) -> bool:
+        """Return True if schema.table exists; let real database/IO errors propagate."""
+
 
 class DuckDBWarehouseResource(BaseWarehouseResource):
     """DuckDB implementation with FileLock serialization across multiprocess steps."""
@@ -100,3 +108,22 @@ class DuckDBWarehouseResource(BaseWarehouseResource):
             "rows_inserted": rows_inserted,
             "total_table_rows": total_table_rows,
         }
+
+    def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
+        db_file = self.resolved_path()
+        if not db_file.exists():
+            return pd.DataFrame()
+        with FileLock(f"{db_file}.lock"), duckdb.connect(str(db_file), read_only=True) as con:
+            return con.execute(sql, params or []).fetchdf()
+
+    def table_exists(self, schema: str, table: str) -> bool:
+        db_file = self.resolved_path()
+        if not db_file.exists():
+            return False
+        with FileLock(f"{db_file}.lock"), duckdb.connect(str(db_file), read_only=True) as con:
+            row = con.execute(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_schema = ? AND table_name = ? LIMIT 1",
+                [schema, table],
+            ).fetchone()
+            return row is not None

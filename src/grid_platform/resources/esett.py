@@ -40,8 +40,10 @@ class ESettClientResource(dg.ConfigurableResource):
             raise_for_status_scrubbed(response)
             return _parse_mba_options(response.json())
 
-    def fetch_imbalance_prices_raw(
+    def _fetch_mba_dataset_raw(
         self,
+        endpoint_prefix: str,
+        dataset_path: str,
         mba_name: str,
         start_utc: datetime,
         end_utc: datetime,
@@ -53,7 +55,7 @@ class ESettClientResource(dg.ConfigurableResource):
 
         with self.http_audit.client(run_id=run_id, job_name=job_name) as client:
             mba_codes = self.fetch_mba_options(
-                run_id=run_id, job_name=job_name, endpoint="EXP14", client=client
+                run_id=run_id, job_name=job_name, endpoint=endpoint_prefix, client=client
             )
             if mba_name not in mba_codes:
                 known = ", ".join(sorted(mba_codes))
@@ -61,8 +63,44 @@ class ESettClientResource(dg.ConfigurableResource):
 
             eic_code = mba_codes[mba_name]
             response = client.get(
-                f"{self.base_url}/EXP14/Prices",
+                f"{self.base_url}/{endpoint_prefix}/{dataset_path}",
                 params={"start": start_str, "end": end_str, "mba": eic_code},
             )
             raise_for_status_scrubbed(response)
             return eic_code, response.text
+
+    def fetch_imbalance_prices_raw(
+        self,
+        mba_name: str,
+        start_utc: datetime,
+        end_utc: datetime,
+        run_id: str,
+        job_name: str,
+    ) -> tuple[str, str]:
+        return self._fetch_mba_dataset_raw(
+            endpoint_prefix="EXP14",
+            dataset_path="Prices",
+            mba_name=mba_name,
+            start_utc=start_utc,
+            end_utc=end_utc,
+            run_id=run_id,
+            job_name=job_name,
+        )
+
+    def fetch_production_volumes_raw(
+        self,
+        mba_name: str,
+        start_utc: datetime,
+        end_utc: datetime,
+        run_id: str,
+        job_name: str,
+    ) -> tuple[str, str]:
+        return self._fetch_mba_dataset_raw(
+            endpoint_prefix="EXP16",
+            dataset_path="Volumes",
+            mba_name=mba_name,
+            start_utc=start_utc,
+            end_utc=end_utc,
+            run_id=run_id,
+            job_name=job_name,
+        )
