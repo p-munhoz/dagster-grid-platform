@@ -14,8 +14,8 @@ The platform ingests and models **100% open, zero-auth European electricity and 
 | Part 4 | `part-04` / `part-04-quality-graph-assets` | `AssetCheck` Contracts, Bounded XML (`Elexon BMRS`), and `@graph_asset` (`Open-Meteo`) |
 | Part 5 | `part-05` / `part-05-sensors-alerting` | Production Sensors (DB-Backed, No Cursor), Retries, Alerting & Fallbacks |
 | Part 6 | `part-06` / `part-06-factories-code-locations` | Auto-Discovery, Declarative Asset Factories & Multi-Code Locations (gRPC) |
-| **Part 7** | `part-07` / `part-07-dagster-dbt-bridge` | Bridging Python Ingestion and Analytics with `dagster-dbt` |
-| Part 8 | `part-08` *(upcoming)* | Testing Dagster & Securing CI/CD |
+| Part 7 | `part-07` / `part-07-dagster-dbt-bridge` | Bridging Python Ingestion and Analytics with `dagster-dbt` |
+| **Part 8** | `part-08` / `part-08-testing-cicd` | Testing Dagster & Securing CI/CD (AST Env Guardrails, BuildKit, GitHub Actions) |
 | Part 9 | `part-09` *(upcoming)* | Operating the Control Plane (`dagster.yaml`, Concurrency, `event_logs`) |
 
 ## Quickstart (Part 6)

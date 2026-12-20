@@ -1,4 +1,4 @@
-.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test lint dbt-parse materialize-dbt check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
+.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test test-unit test-integration lint ci check-env-vars check-code-locations dbt-parse materialize-dbt check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
 
 export DAGSTER_HOME ?= $(CURDIR)/dagster_home
 
@@ -29,8 +29,22 @@ down:
 test:
 	uv run pytest -v
 
+test-unit:
+	uv run pytest tests/unit -v
+
+test-integration:
+	uv run pytest tests/integration -v
+
 lint:
-	uv run ruff check src tests services
+	uv run ruff check src tests services scripts
+
+check-env-vars:
+	uv run python scripts/check_env_vars.py
+
+check-code-locations:
+	uv run python scripts/check_code_locations.py
+
+ci: lint check-env-vars dbt-parse check-code-locations test-unit test-integration
 
 dbt-parse:
 	uv run dbt parse --project-dir dbt_grid --profiles-dir dbt_grid
