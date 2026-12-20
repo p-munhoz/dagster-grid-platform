@@ -5,7 +5,24 @@ from typing import Any
 import dagster as dg
 import duckdb
 import pandas as pd
+import psycopg
 from filelock import FileLock
+
+
+def _normalize_pg_value(val: Any) -> Any:
+    """Convert pandas/numpy scalar types and NaN/NaT into native Python values for psycopg."""
+    if val is None or pd.isna(val):
+        return None
+    if isinstance(val, pd.Timestamp):
+        return val.to_pydatetime()
+    if hasattr(val, "item"):
+        return val.item()
+    return val
+
+
+def _to_pg_placeholders(sql: str) -> str:
+    """Translate '?' positional placeholders into psycopg '%s' placeholders."""
+    return sql.replace("?", "%s")
 
 
 class BaseWarehouseResource(dg.ConfigurableResource, ABC):
@@ -35,6 +52,10 @@ class BaseWarehouseResource(dg.ConfigurableResource, ABC):
     @abstractmethod
     def table_exists(self, schema: str, table: str) -> bool:
         """Return True if schema.table exists; let real database/IO errors propagate."""
+
+    @abstractmethod
+    def execute(self, sql: str, params: list[Any] | None = None) -> None:
+        """Execute a DDL or write statement (e.g. operational alert logging)."""
 
 
 class DuckDBWarehouseResource(BaseWarehouseResource):
@@ -127,3 +148,102 @@ class DuckDBWarehouseResource(BaseWarehouseResource):
                 [schema, table],
             ).fetchone()
             return row is not None
+
+    def execute(self, sql: str, params: list[Any] | None = None) -> None:
+        db_file = self.resolved_path()
+        db_file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(f"{db_file}.lock"), duckdb.connect(str(db_file)) as con:
+            con.execute(sql, params or [])
+
+
+class PostgresWarehouseResource(BaseWarehouseResource):
+    """PostgreSQL warehouse implementation backed by psycopg3 (no single-writer file lock)."""
+
+    host: str = "localhost"
+    port: int = 5439
+    dbname: str = "grid_warehouse"
+    user: str = "grid"
+    password: str = "grid"
+    insert_chunk_size: int = 500
+
+    def _conninfo(self) -> str:
+        return (
+            f"host={self.host} port={self.port} dbname={self.dbname} "
+            f"user={self.user} password={self.password}"
+        )
+
+    def target_description(self) -> str:
+        return f"postgresql://{self.user}@{self.host}:{self.port}/{self.dbname}"
+
+    def replace_slice(
+        self,
+        schema: str,
+        table: str,
+        create_table_sql: str,
+        delete_where_sql: str,
+        delete_params: list[Any],
+        columns: list[str],
+        df: pd.DataFrame,
+    ) -> dict[str, int]:
+        full_table = f"{schema}.{table}"
+        column_list = ", ".join(columns)
+        pg_where = _to_pg_placeholders(delete_where_sql)
+        pg_values = ", ".join(["%s"] * len(columns))
+        insert_sql = f"INSERT INTO {full_table} ({column_list}) VALUES ({pg_values})"
+
+        with psycopg.connect(self._conninfo()) as con:
+            with con.cursor() as cur:
+                cur.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+                cur.execute(create_table_sql)
+
+                cur.execute(f"SELECT COUNT(*) FROM {full_table} WHERE {pg_where}", delete_params)
+                existing = cur.fetchone()
+                rows_deleted = int(existing[0]) if existing else 0
+
+                cur.execute(f"DELETE FROM {full_table} WHERE {pg_where}", delete_params)
+
+                rows_inserted = 0
+                ordered_df = df[columns]
+                for start_idx in range(0, len(ordered_df), self.insert_chunk_size):
+                    chunk = ordered_df.iloc[start_idx : start_idx + self.insert_chunk_size]
+                    records = [
+                        tuple(_normalize_pg_value(v) for v in row)
+                        for row in chunk.itertuples(index=False, name=None)
+                    ]
+                    cur.executemany(insert_sql, records)
+                    rows_inserted += len(records)
+
+                cur.execute(f"SELECT COUNT(*) FROM {full_table}")
+                total_row = cur.fetchone()
+                total_table_rows = int(total_row[0]) if total_row else 0
+            con.commit()
+
+        return {
+            "rows_deleted": rows_deleted,
+            "rows_inserted": rows_inserted,
+            "total_table_rows": total_table_rows,
+        }
+
+    def query_df(self, sql: str, params: list[Any] | None = None) -> pd.DataFrame:
+        pg_sql = _to_pg_placeholders(sql)
+        with psycopg.connect(self._conninfo()) as con, con.cursor() as cur:
+            cur.execute(pg_sql, params or [])
+            rows = cur.fetchall()
+            cols = [desc.name for desc in (cur.description or [])]
+        return pd.DataFrame(rows, columns=cols)
+
+    def table_exists(self, schema: str, table: str) -> bool:
+        with psycopg.connect(self._conninfo()) as con, con.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_schema = %s AND table_name = %s LIMIT 1",
+                [schema, table],
+            )
+            return cur.fetchone() is not None
+
+    def execute(self, sql: str, params: list[Any] | None = None) -> None:
+        pg_sql = _to_pg_placeholders(sql)
+        with psycopg.connect(self._conninfo()) as con:
+            with con.cursor() as cur:
+                cur.execute(pg_sql, params or [])
+            con.commit()

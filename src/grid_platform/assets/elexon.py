@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS raw.elexon_generation (
     settlement_period INTEGER NOT NULL,
     start_time_utc TIMESTAMPTZ NOT NULL,
     fuel_type VARCHAR NOT NULL,
-    generation_mw DOUBLE,
+    generation_mw DOUBLE PRECISION,
     publish_time_utc TIMESTAMPTZ,
     ingested_at_utc TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (settlement_date, settlement_period, fuel_type)

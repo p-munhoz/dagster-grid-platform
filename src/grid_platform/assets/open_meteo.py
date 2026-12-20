@@ -24,10 +24,10 @@ CREATE TABLE IF NOT EXISTS raw.open_meteo_hourly_weather (
     site VARCHAR NOT NULL,
     delivery_date DATE NOT NULL,
     timestamp_utc TIMESTAMPTZ NOT NULL,
-    temperature_2m_c DOUBLE,
-    relative_humidity_2m_pct DOUBLE,
-    wind_speed_10m_kmh DOUBLE,
-    surface_pressure_hpa DOUBLE,
+    temperature_2m_c DOUBLE PRECISION,
+    relative_humidity_2m_pct DOUBLE PRECISION,
+    wind_speed_10m_kmh DOUBLE PRECISION,
+    surface_pressure_hpa DOUBLE PRECISION,
     ingested_at_utc TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (site, timestamp_utc)
 )

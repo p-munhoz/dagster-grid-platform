@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "grid-admin",
+      "credentials": [
+        {
+          "accessKey": "grid-access-key",
+          "secretKey": "grid-secret-key"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS raw.energy_charts_spot_prices (
     bidding_zone VARCHAR NOT NULL,
     delivery_date DATE NOT NULL,
     timestamp_utc TIMESTAMPTZ NOT NULL,
-    price_eur_mwh DOUBLE,
+    price_eur_mwh DOUBLE PRECISION,
     resolution_minutes INTEGER NOT NULL,
     ingested_at_utc TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (bidding_zone, timestamp_utc)

@@ -44,6 +44,8 @@ OPEN_METEO_PARTITIONS = dg.MultiPartitionsDefinition(
     }
 )
 
+FLAKY_RUN_PARTITIONS = dg.DynamicPartitionsDefinition(name="flaky_feed_run")
+
 
 def parse_multi_partition_key(
     key: str | dg.MultiPartitionKey,

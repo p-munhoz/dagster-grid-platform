@@ -5,12 +5,14 @@ description = "Companion repository for the 'Dagster in Production' blog series 
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "boto3>=1.35,<2.0",
     "dagster>=1.10,<2.0",
     "dagster-webserver>=1.10,<2.0",
     "duckdb>=1.2,<2.0",
     "filelock>=3.16,<4.0",
     "httpx>=0.28,<1.0",
     "pandas>=2.2,<3.0",
+    "psycopg[binary]>=3.2,<4.0",
     "tabulate>=0.9,<1.0",
 ]
 

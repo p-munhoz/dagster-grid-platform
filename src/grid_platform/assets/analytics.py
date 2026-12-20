@@ -12,11 +12,11 @@ CREATE_ANALYTICS_SQL = """
 CREATE TABLE IF NOT EXISTS analytics.sweden_temp_vs_generation_daily (
     delivery_date DATE PRIMARY KEY,
     matched_hours INTEGER NOT NULL,
-    avg_temperature_2m_c DOUBLE,
-    min_temperature_2m_c DOUBLE,
-    avg_total_generation_mw DOUBLE,
-    peak_total_generation_mw DOUBLE,
-    temp_generation_corr DOUBLE,
+    avg_temperature_2m_c DOUBLE PRECISION,
+    min_temperature_2m_c DOUBLE PRECISION,
+    avg_total_generation_mw DOUBLE PRECISION,
+    peak_total_generation_mw DOUBLE PRECISION,
+    temp_generation_corr DOUBLE PRECISION,
     computed_at_utc TIMESTAMPTZ NOT NULL
 )
 """
@@ -56,6 +56,7 @@ def load_stockholm_hourly_weather(
             f"No Stockholm weather rows in raw.open_meteo_hourly_weather for "
             f"{delivery_date.isoformat()}"
         )
+    df["hour_utc"] = pd.to_datetime(df["hour_utc"], utc=True)
     return df
 
 
@@ -82,6 +83,7 @@ def aggregate_se3_hourly_generation(
             f"No Sweden SE3 EXP16 rows in raw.esett_production_volumes for "
             f"{delivery_date.isoformat()}"
         )
+    df["hour_utc"] = pd.to_datetime(df["hour_utc"], utc=True)
     return df
 
 
