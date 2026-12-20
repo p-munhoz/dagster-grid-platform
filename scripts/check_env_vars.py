@@ -62,17 +62,21 @@ def extract_env_vars_from_python(src_root: Path) -> tuple[set[str], list[tuple[s
     return found, asset_violations
 
 
-def extract_compose_code_location_env_vars(compose_path: Path) -> dict[str, set[str]]:
+def extract_compose_code_location_env_vars(compose_path: Path) -> dict[str, dict[str, str]]:
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
-    result: dict[str, set[str]] = {}
+    result: dict[str, dict[str, str]] = {}
     for svc_name, svc_cfg in compose.get("services", {}).items():
         if not svc_name.startswith("code-"):
             continue
         env_block = svc_cfg.get("environment", {})
         if isinstance(env_block, dict):
-            result[svc_name] = set(env_block.keys())
+            result[svc_name] = {k: str(v) for k, v in env_block.items()}
         elif isinstance(env_block, list):
-            result[svc_name] = {item.split("=", 1)[0] for item in env_block}
+            parsed: dict[str, str] = {}
+            for item in env_block:
+                key, _, val = item.partition("=")
+                parsed[key] = val
+            result[svc_name] = parsed
     return result
 
 
@@ -100,14 +104,24 @@ def validate_env_contract(
         )
 
     compose_envs = extract_compose_code_location_env_vars(compose_path)
-    for svc_name, svc_vars in sorted(compose_envs.items()):
+    ingestion_env = compose_envs.get("code-market-ingestion", {})
+    ingestion_secret_values = {
+        val
+        for key, val in ingestion_env.items()
+        if declared_vars.get(key, {}).get("scope") == "ingestion"
+        and declared_vars.get(key, {}).get("secret")
+        and val
+    }
+    for svc_name, svc_env in sorted(compose_envs.items()):
+        svc_vars = set(svc_env.keys())
         unknown_compose = sorted(svc_vars - set(declared_vars.keys()))
         if unknown_compose:
             errors.append(
-                f"Docker service '{svc_name}' sets undeclared env var(s): "
+                f"Docker service '{svc_name}' ({compose_path.name}) sets undeclared env var(s): "
                 f"{', '.join(unknown_compose)}"
             )
-        # Least-privilege check: analytics service must never receive ingestion-only secrets.
+        # Least-privilege check: analytics service must never receive ingestion-only secrets
+        # or reuse ingestion landing S3 credentials under another variable name.
         if svc_name == "code-grid-analytics":
             leaked_ingestion_secrets = sorted(
                 v
@@ -120,22 +134,40 @@ def validate_env_contract(
                     f"Service '{svc_name}' must not receive ingestion secret(s): "
                     f"{', '.join(leaked_ingestion_secrets)}"
                 )
+            reused_values = sorted(
+                key for key, val in svc_env.items() if val in ingestion_secret_values
+            )
+            if reused_values:
+                errors.append(
+                    f"Service '{svc_name}' ({compose_path.name}) reuses ingestion secret value(s) "
+                    f"via: {', '.join(reused_values)}"
+                )
 
     return errors
 
 
 def main() -> int:
-    errors = validate_env_contract(
-        src_root=REPO_ROOT / "src",
-        contract_path=REPO_ROOT / "deploy" / "env.contract.yaml",
-        compose_path=REPO_ROOT / "docker-compose.yml",
-    )
+    compose_files = [REPO_ROOT / "docker-compose.yml"]
+    prod_compose = REPO_ROOT / "docker-compose.prod.yml"
+    if prod_compose.exists():
+        compose_files.append(prod_compose)
+
+    errors: list[str] = []
+    for compose_path in compose_files:
+        errors.extend(
+            validate_env_contract(
+                src_root=REPO_ROOT / "src",
+                contract_path=REPO_ROOT / "deploy" / "env.contract.yaml",
+                compose_path=compose_path,
+            )
+        )
     if errors:
         for err in errors:
             print(f"[FAIL] {err}", file=sys.stderr)
         return 1
 
-    print("[OK] AST env-var audit and least-privilege Compose check passed")
+    checked = ", ".join(p.name for p in compose_files)
+    print(f"[OK] AST env-var audit and least-privilege Compose check passed ({checked})")
     return 0
 
 

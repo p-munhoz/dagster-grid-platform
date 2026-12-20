@@ -30,8 +30,14 @@ def build_storage_resource(data_dir: str | None = None) -> BaseStorageResource:
         return S3StorageResource(
             endpoint_url=os.getenv("S3_ENDPOINT_URL", "http://localhost:8333"),
             bucket=os.getenv("S3_BUCKET", "grid-landing"),
-            access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "grid-access-key"),
-            secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "grid-secret-key"),
+            access_key_id=os.getenv(
+                "GRID_LANDING_ACCESS_KEY_ID",
+                os.getenv("AWS_ACCESS_KEY_ID", "grid-access-key"),
+            ),
+            secret_access_key=os.getenv(
+                "GRID_LANDING_SECRET_ACCESS_KEY",
+                os.getenv("AWS_SECRET_ACCESS_KEY", "grid-secret-key"),
+            ),
             region_name=os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
         )
     return LocalStorageResource(base_dir=resolved_dir)

@@ -179,6 +179,7 @@ OPEN_METEO_SPEC = SourceSpec(
         "Slice Open-Meteo UTC timestamps to the Europe/Paris day, validate inline, and load "
         "raw.open_meteo_hourly_weather."
     ),
+    pool="open_meteo",
     preview_columns=["site", "timestamp_utc", "temperature_2m_c", "surface_pressure_hpa"],
 )
 

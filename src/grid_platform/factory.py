@@ -46,6 +46,7 @@ class SourceSpec:
     extension: str = "json"
     backfill_policy: dg.BackfillPolicy | None = None
     retry_policy: dg.RetryPolicy | None = None
+    pool: str | None = None
     preview_columns: list[str] = field(default_factory=list)
 
 
@@ -65,6 +66,8 @@ def build_ingestion_assets(
         landing_kwargs["backfill_policy"] = spec.backfill_policy
     if spec.retry_policy is not None:
         landing_kwargs["retry_policy"] = spec.retry_policy
+    if spec.pool is not None:
+        landing_kwargs["pool"] = spec.pool
 
     @dg.asset(**landing_kwargs)
     def _landing_asset(context: dg.AssetExecutionContext) -> dg.MaterializeResult:

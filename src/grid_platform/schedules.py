@@ -29,6 +29,11 @@ energy_charts_daily_job = dg.define_asset_job(
         landing_energy_charts_spot_prices,
         raw_energy_charts_spot_prices,
     ),
+    tags={
+        "api_concurrency_key": "energy_charts",
+        "dagster/max_runtime": "600",
+        "dagster/retry_strategy": "FROM_FAILURE",
+    },
 )
 
 esett_imbalance_daily_job = dg.define_asset_job(
@@ -37,6 +42,11 @@ esett_imbalance_daily_job = dg.define_asset_job(
         landing_esett_imbalance_prices,
         raw_esett_imbalance_prices,
     ),
+    tags={
+        "api_concurrency_key": "esett",
+        "dagster/max_runtime": "600",
+        "dagster/retry_strategy": "FROM_FAILURE",
+    },
 )
 
 esett_volumes_lagged_job = dg.define_asset_job(
@@ -45,6 +55,11 @@ esett_volumes_lagged_job = dg.define_asset_job(
         landing_esett_production_volumes,
         raw_esett_production_volumes,
     ),
+    tags={
+        "api_concurrency_key": "esett",
+        "dagster/max_runtime": "600",
+        "dagster/retry_strategy": "FROM_FAILURE",
+    },
 )
 
 

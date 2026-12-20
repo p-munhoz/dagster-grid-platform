@@ -1,0 +1,34 @@
+{
+  "identities": [
+    {
+      "name": "grid-init",
+      "credentials": [
+        {
+          "accessKey": "grid-admin-key",
+          "secretKey": "grid-admin-secret"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Write"]
+    },
+    {
+      "name": "grid-ingestion",
+      "credentials": [
+        {
+          "accessKey": "grid-access-key",
+          "secretKey": "grid-secret-key"
+        }
+      ],
+      "actions": ["Read:grid-landing", "Write:grid-landing", "List:grid-landing"]
+    },
+    {
+      "name": "grid-compute-logs",
+      "credentials": [
+        {
+          "accessKey": "grid-logs-access-key",
+          "secretKey": "grid-logs-secret-key"
+        }
+      ],
+      "actions": ["Read:dagster-logs", "Write:dagster-logs", "List:dagster-logs"]
+    }
+  ]
+}

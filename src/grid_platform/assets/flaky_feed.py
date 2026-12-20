@@ -139,6 +139,7 @@ FLAKY_FEED_SPEC = SourceSpec(
         delay=1.0,
         backoff=dg.Backoff.EXPONENTIAL,
     ),
+    pool="flaky_feed",
     preview_columns=[
         "forecast_run_id",
         "timestamp_utc",

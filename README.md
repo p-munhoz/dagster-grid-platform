@@ -2,7 +2,7 @@
 
 Companion repository for the **Dagster in Production** series on [blog.pmunhoz.com](https://blog.pmunhoz.com).
 
-The platform ingests and models **100% open, zero-auth European electricity and weather data** (Energy-Charts, eSett Open Data, Elexon BMRS XML, and Open-Meteo), plus a controllable local **Flaky Feed** service. Starting in Part 6, the codebase is organized around a declarative **Asset Factory** (`SourceSpec`), package **auto-discovery**, and **two independent gRPC code locations** (`market_ingestion` and `grid_analytics`).
+The platform ingests and models **100% open, zero-auth European electricity and weather data** (Energy-Charts, eSett Open Data, Elexon BMRS XML, and Open-Meteo), plus a controllable local **Flaky Feed** service. It progresses across nine tagged commits from `uv` + DuckDB on a laptop to a complete production topology with `dagster-webserver`, `dagster-daemon`, two gRPC code locations, PostgreSQL 16, SeaweedFS S3, `dagster-dbt`, CI guardrails, and control-plane tuning.
 
 ## Series Progression
 
@@ -15,28 +15,24 @@ The platform ingests and models **100% open, zero-auth European electricity and 
 | Part 5 | `part-05` / `part-05-sensors-alerting` | Production Sensors (DB-Backed, No Cursor), Retries, Alerting & Fallbacks |
 | Part 6 | `part-06` / `part-06-factories-code-locations` | Auto-Discovery, Declarative Asset Factories & Multi-Code Locations (gRPC) |
 | Part 7 | `part-07` / `part-07-dagster-dbt-bridge` | Bridging Python Ingestion and Analytics with `dagster-dbt` |
-| **Part 8** | `part-08` / `part-08-testing-cicd` | Testing Dagster & Securing CI/CD (AST Env Guardrails, BuildKit, GitHub Actions) |
-| Part 9 | `part-09` *(upcoming)* | Operating the Control Plane (`dagster.yaml`, Concurrency, `event_logs`) |
+| Part 8 | `part-08` / `part-08-testing-cicd` | Testing Dagster & Securing CI/CD (AST Env Guardrails, BuildKit, GitHub Actions) |
+| **Part 9** | `part-09` / `part-09-production-ops` | Operating the Control Plane (`dagster.yaml`, Concurrency, K8s Reference, `event_logs`) |
 
-## Quickstart (Part 6)
+## Quickstart (Part 9: Full Production Topology)
 
-Run offline tests (covering the Asset Factory, package auto-discovery, global `AssetKey` uniqueness, and cross-location lineage):
+Run the full offline CI suite (Ruff, AST env-var audit, `dbt parse`, code-location loader, unit + integration tests):
 
 ```bash
 uv sync
-uv run pytest -v
+make ci
 ```
 
-Launch both code locations locally via `workspace.yaml` (no Docker needed):
+Boot the full 8-container production topology (`dagster-webserver` on `:3000`, `dagster-daemon`, `code-market-ingestion` on `:4000`, `code-grid-analytics` on `:4001`, PostgreSQL 16 with separate `grid_warehouse` & `dagster_control` DBs, SeaweedFS S3, Flaky Feed, and Webhook Receiver):
 
 ```bash
-make dev
-```
-
-Or boot the full Docker Compose stack including both **gRPC code location servers** (`:4000` and `:4001`):
-
-```bash
-make up
+make up-prod
 make check-grpc
-make dev-grpc
+make purge-event-logs-dry-run
 ```
+
+Open the Dagster UI at `http://localhost:3000`, and tear down cleanly with `make down-prod`.

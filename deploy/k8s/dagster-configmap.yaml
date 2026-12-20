@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dagster-instance-config
+  namespace: dagster
+data:
+  workspace.yaml: |
+    load_from:
+      - grpc_server:
+          host: code-market-ingestion.dagster.svc.cluster.local
+          port: 4000
+          location_name: market_ingestion
+      - grpc_server:
+          host: code-grid-analytics.dagster.svc.cluster.local
+          port: 4001
+          location_name: grid_analytics
+  dagster.yaml: |
+    telemetry:
+      enabled: false
+    storage:
+      postgres:
+        postgres_db:
+          hostname:
+            env: DAGSTER_PG_HOST
+          port:
+            env: DAGSTER_PG_PORT
+          db_name:
+            env: DAGSTER_PG_DB
+          username:
+            env: DAGSTER_PG_USER
+          password:
+            env: DAGSTER_PG_PASSWORD
+    # Persist step stdout/stderr in object storage instead of ephemeral pod filesystems.
+    # Pair with a bucket lifecycle rule (e.g. Standard-IA -> Glacier / Archive) to keep
+    # logs ad vitam at low cost. Use IRSA / Workload Identity instead of static keys.
+    compute_logs:
+      module: dagster_aws.s3.compute_log_manager
+      class: S3ComputeLogManager
+      config:
+        bucket:
+          env: DAGSTER_COMPUTE_LOGS_BUCKET
+        prefix: compute-logs
+        region:
+          env: AWS_DEFAULT_REGION
+        use_ssl: true
+        upload_interval: 30
+        local_dir: /opt/dagster/dagster_home/compute_logs
+    # Azure Blob Storage equivalent (requires dagster-azure):
+    # compute_logs:
+    #   module: dagster_azure.blob.compute_log_manager
+    #   class: AzureBlobComputeLogManager
+    #   config:
+    #     storage_account:
+    #       env: AZURE_STORAGE_ACCOUNT
+    #     container:
+    #       env: DAGSTER_COMPUTE_LOGS_CONTAINER
+    #     default_azure_credential: {}
+    #     prefix: compute-logs
+    #     upload_interval: 30
+    #     local_dir: /opt/dagster/dagster_home/compute_logs
+    #
+    # Google Cloud Storage equivalent (requires dagster-gcp):
+    # compute_logs:
+    #   module: dagster_gcp.gcs.compute_log_manager
+    #   class: GCSComputeLogManager
+    #   config:
+    #     bucket:
+    #       env: DAGSTER_COMPUTE_LOGS_BUCKET
+    #     prefix: compute-logs
+    #     upload_interval: 30
+    #     local_dir: /opt/dagster/dagster_home/compute_logs
+    run_coordinator:
+      module: dagster.core.run_coordinator
+      class: QueuedRunCoordinator
+    concurrency:
+      runs:
+        max_concurrent_runs: 10
+        tag_concurrency_limits:
+          - key: dagster/backfill
+            limit: 2
+          - key: api_concurrency_key
+            value:
+              applyLimitPerUniqueValue: true
+            limit: 1
+          - key: dagster/sensor_name
+            value:
+              applyLimitPerUniqueValue: true
+            limit: 2
+      pools:
+        default_limit: 1
+    run_launcher:
+      module: dagster_k8s
+      class: K8sRunLauncher
+      config:
+        service_account_name: dagster-run-launcher
+        job_namespace: dagster
+        instance_config_map: dagster-instance-config
+        postgres_password_secret: dagster-postgres-secret
+        image_pull_policy: IfNotPresent
+        run_k8s_config:
+          container_config:
+            resources:
+              requests:
+                cpu: 250m
+                memory: 512Mi
+              limits:
+                cpu: "1"
+                memory: 2Gi
+            security_context:
+              run_as_non_root: true
+              run_as_user: 1000
+    run_monitoring:
+      enabled: true
+      start_timeout_seconds: 180
+      max_resume_run_attempts: 2
+    retention:
+      schedule:
+        purge_after_days:
+          skipped: 7
+          failure: 30
+          success: 14
+      sensor:
+        purge_after_days:
+          skipped: 7
+          failure: 30
+          success: 14

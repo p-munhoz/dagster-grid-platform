@@ -18,6 +18,11 @@ flaky_feed_ingestion_job = dg.define_asset_job(
         landing_flaky_forecast,
         raw_flaky_forecast,
     ),
+    tags={
+        "api_concurrency_key": "flaky_feed",
+        "dagster/max_runtime": "300",
+        "dagster/retry_strategy": "FROM_FAILURE",
+    },
 )
 
 open_meteo_fallback_job = dg.define_asset_job(
@@ -26,6 +31,11 @@ open_meteo_fallback_job = dg.define_asset_job(
         landing_open_meteo_weather,
         raw_open_meteo_weather,
     ),
+    tags={
+        "api_concurrency_key": "open_meteo",
+        "dagster/max_runtime": "300",
+        "dagster/retry_strategy": "FROM_FAILURE",
+    },
 )
 
 

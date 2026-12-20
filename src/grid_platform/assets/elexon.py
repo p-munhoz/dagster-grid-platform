@@ -114,6 +114,7 @@ def iter_elexon_fuelhh_chunks(
     group_name="elexon",
     kinds={"python", "xml"},
     partitions_def=DAILY_PARTITIONS,
+    pool="elexon",
     description="Verbatim Elexon BMRS FUELHH XML archived with a UTC fetch timestamp.",
 )
 def landing_elexon_generation(

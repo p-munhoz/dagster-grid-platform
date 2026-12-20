@@ -152,6 +152,7 @@ def _parse_esett_records(
     kinds={"python", "json"},
     partitions_def=ESETT_PARTITIONS,
     backfill_policy=dg.BackfillPolicy.multi_run(max_partitions_per_run=1),
+    pool="esett",
     description="Verbatim eSett EXP14 imbalance prices JSON for one (MBA, Europe/Paris day).",
 )
 def landing_esett_imbalance_prices(
@@ -312,6 +313,7 @@ def raw_esett_imbalance_prices(
     kinds={"python", "json"},
     partitions_def=ESETT_PARTITIONS,
     backfill_policy=dg.BackfillPolicy.multi_run(max_partitions_per_run=1),
+    pool="esett",
     description=(
         "Verbatim eSett EXP16 production volumes JSON (settlement publication lag ~14 days)."
     ),

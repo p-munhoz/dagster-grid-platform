@@ -1,4 +1,4 @@
-.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test test-unit test-integration lint ci check-env-vars check-code-locations dbt-parse materialize-dbt check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
+.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down up-prod stop-prod reset-prod down-prod purge-event-logs-dry-run test test-unit test-integration lint ci check-env-vars check-code-locations dbt-parse materialize-dbt check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
 
 export DAGSTER_HOME ?= $(CURDIR)/dagster_home
 
@@ -25,6 +25,20 @@ up:
 
 down:
 	docker compose down -v
+
+up-prod:
+	docker compose -f docker-compose.prod.yml up -d --build --wait
+
+stop-prod:
+	docker compose -f docker-compose.prod.yml down
+
+reset-prod:
+	docker compose -f docker-compose.prod.yml down -v
+
+down-prod: reset-prod
+
+purge-event-logs-dry-run:
+	uv run python scripts/purge_event_logs.py --older-than-days 90
 
 test:
 	uv run pytest -v

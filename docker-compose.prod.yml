@@ -1,0 +1,260 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: grid-postgres
+    environment:
+      POSTGRES_USER: grid
+      POSTGRES_PASSWORD: grid
+      POSTGRES_DB: grid_warehouse
+    ports:
+      - "${PGPORT:-5439}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-dagster-db.sql:/docker-entrypoint-initdb.d/01-dagster-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grid -d grid_warehouse && pg_isready -U grid -d dagster_control"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    container_name: grid-seaweedfs
+    command: "server -ip.bind=0.0.0.0 -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -dir=/data"
+    ports:
+      - "8333:8333"
+      - "9333:9333"
+    volumes:
+      - ./docker/seaweedfs/s3.prod.json:/etc/seaweedfs/s3.json:ro
+      - seaweedfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null && wget -qO- http://127.0.0.1:8333/status >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  seaweedfs-init:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-seaweedfs-init
+    restart: "no"
+    environment:
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: grid-admin-key
+      AWS_SECRET_ACCESS_KEY: grid-admin-secret
+      AWS_DEFAULT_REGION: us-east-1
+    command:
+      [
+        "python",
+        "-c",
+        "import boto3, os; from botocore.exceptions import ClientError; c = boto3.client('s3', endpoint_url=os.environ['S3_ENDPOINT_URL']); [c.create_bucket(Bucket=b) for b in ('grid-landing', 'dagster-logs') if not any(x['Name'] == b for x in c.list_buckets().get('Buckets', []))]",
+      ]
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
+  flaky-feed:
+    build:
+      context: ./services/flaky_feed
+    container_name: grid-flaky-feed
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  webhook-receiver:
+    build:
+      context: ./services/webhook_receiver
+    container_name: grid-webhook-receiver
+    ports:
+      - "8002:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  code-market-ingestion:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-code-market-ingestion
+    command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "-m", "grid_platform.locations.market_ingestion"]
+    environment:
+      DAGSTER_HOME: /opt/dagster/dagster_home
+      DAGSTER_PG_HOST: postgres
+      DAGSTER_PG_PORT: "5432"
+      DAGSTER_PG_DB: dagster_control
+      DAGSTER_PG_USER: grid
+      DAGSTER_PG_PASSWORD: grid
+      GRID_STORAGE_BACKEND: s3
+      GRID_WAREHOUSE_BACKEND: postgres
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: grid-landing
+      GRID_LANDING_ACCESS_KEY_ID: grid-access-key
+      GRID_LANDING_SECRET_ACCESS_KEY: grid-secret-key
+      DAGSTER_COMPUTE_LOGS_BUCKET: dagster-logs
+      DAGSTER_COMPUTE_LOGS_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: grid-logs-access-key
+      AWS_SECRET_ACCESS_KEY: grid-logs-secret-key
+      AWS_DEFAULT_REGION: us-east-1
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: grid_warehouse
+      PGUSER: grid
+      PGPASSWORD: grid
+      FLAKY_FEED_URL: http://flaky-feed:8000
+      ALERT_WEBHOOK_URL: http://webhook-receiver:8000/alerts
+      DAGSTER_UI_URL: http://localhost:3000
+    volumes:
+      - ./deploy/dagster/dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+      flaky-feed:
+        condition: service_healthy
+      webhook-receiver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  code-grid-analytics:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-code-grid-analytics
+    command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4001", "-m", "grid_platform.locations.grid_analytics"]
+    environment:
+      DAGSTER_HOME: /opt/dagster/dagster_home
+      DAGSTER_PG_HOST: postgres
+      DAGSTER_PG_PORT: "5432"
+      DAGSTER_PG_DB: dagster_control
+      DAGSTER_PG_USER: grid
+      DAGSTER_PG_PASSWORD: grid
+      DAGSTER_COMPUTE_LOGS_BUCKET: dagster-logs
+      DAGSTER_COMPUTE_LOGS_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: grid-logs-access-key
+      AWS_SECRET_ACCESS_KEY: grid-logs-secret-key
+      AWS_DEFAULT_REGION: us-east-1
+      GRID_WAREHOUSE_BACKEND: postgres
+      DBT_TARGET: postgres
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: grid_warehouse
+      PGUSER: grid
+      PGPASSWORD: grid
+    volumes:
+      - ./deploy/dagster/dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+    ports:
+      - "4001:4001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4001"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  dagster-webserver:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-dagster-webserver
+    command:
+      [
+        "dagster-webserver",
+        "-h",
+        "0.0.0.0",
+        "-p",
+        "3000",
+        "-w",
+        "/opt/dagster/dagster_home/workspace.yaml",
+      ]
+    environment:
+      DAGSTER_HOME: /opt/dagster/dagster_home
+      DAGSTER_PG_HOST: postgres
+      DAGSTER_PG_PORT: "5432"
+      DAGSTER_PG_DB: dagster_control
+      DAGSTER_PG_USER: grid
+      DAGSTER_PG_PASSWORD: grid
+      DAGSTER_COMPUTE_LOGS_BUCKET: dagster-logs
+      DAGSTER_COMPUTE_LOGS_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: grid-logs-access-key
+      AWS_SECRET_ACCESS_KEY: grid-logs-secret-key
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./deploy/dagster/dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.docker.yaml:/opt/dagster/dagster_home/workspace.yaml:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+      code-market-ingestion:
+        condition: service_healthy
+      code-grid-analytics:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  dagster-daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile.code-location
+    container_name: grid-dagster-daemon
+    command:
+      [
+        "dagster-daemon",
+        "run",
+        "-w",
+        "/opt/dagster/dagster_home/workspace.yaml",
+      ]
+    environment:
+      DAGSTER_HOME: /opt/dagster/dagster_home
+      DAGSTER_PG_HOST: postgres
+      DAGSTER_PG_PORT: "5432"
+      DAGSTER_PG_DB: dagster_control
+      DAGSTER_PG_USER: grid
+      DAGSTER_PG_PASSWORD: grid
+      DAGSTER_COMPUTE_LOGS_BUCKET: dagster-logs
+      DAGSTER_COMPUTE_LOGS_ENDPOINT_URL: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: grid-logs-access-key
+      AWS_SECRET_ACCESS_KEY: grid-logs-secret-key
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./deploy/dagster/dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.docker.yaml:/opt/dagster/dagster_home/workspace.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+      code-market-ingestion:
+        condition: service_healthy
+      code-grid-analytics:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  seaweedfs_data:

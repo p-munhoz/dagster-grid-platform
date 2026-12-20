@@ -26,7 +26,9 @@ FROM python:3.12-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 1000 dagster
+    && useradd --create-home --uid 1000 dagster \
+    && mkdir -p /opt/dagster/dagster_home/storage /opt/dagster/dagster_home/compute_logs \
+    && chown -R dagster:dagster /opt/dagster
 
 WORKDIR /app
 COPY --from=builder --chown=dagster:dagster /app/.venv /app/.venv

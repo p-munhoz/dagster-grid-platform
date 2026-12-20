@@ -1,0 +1,84 @@
+telemetry:
+  enabled: false
+
+storage:
+  postgres:
+    postgres_db:
+      hostname:
+        env: DAGSTER_PG_HOST
+      port:
+        env: DAGSTER_PG_PORT
+      db_name:
+        env: DAGSTER_PG_DB
+      username:
+        env: DAGSTER_PG_USER
+      password:
+        env: DAGSTER_PG_PASSWORD
+
+compute_logs:
+  module: dagster_aws.s3.compute_log_manager
+  class: S3ComputeLogManager
+  config:
+    bucket:
+      env: DAGSTER_COMPUTE_LOGS_BUCKET
+    prefix: compute-logs
+    endpoint_url:
+      env: DAGSTER_COMPUTE_LOGS_ENDPOINT_URL
+    region:
+      env: AWS_DEFAULT_REGION
+    use_ssl: false
+    upload_interval: 30
+    local_dir: /opt/dagster/dagster_home/compute_logs
+
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+
+# Modern Dagster 1.13 concurrency block: combines run-queue limits (runs) with op/asset
+# pool limits (pools) so outbound API calls serialize across scheduled jobs, ad-hoc UI
+# Materialize runs, and multi-run asset backfills alike.
+concurrency:
+  runs:
+    max_concurrent_runs: 6
+    tag_concurrency_limits:
+      - key: dagster/backfill
+        limit: 2
+      - key: api_concurrency_key
+        value:
+          applyLimitPerUniqueValue: true
+        limit: 1
+      - key: dagster/sensor_name
+        value:
+          applyLimitPerUniqueValue: true
+        limit: 2
+  pools:
+    default_limit: 1
+
+run_launcher:
+  module: dagster.core.launcher
+  class: DefaultRunLauncher
+
+run_monitoring:
+  enabled: true
+  start_timeout_seconds: 120
+  cancel_timeout_seconds: 120
+  # DefaultRunLauncher cannot resume crashed workers (K8sRunLauncher can); set 0 here so
+  # run monitoring marks orphaned runs as FAILED cleanly.
+  max_resume_run_attempts: 0
+  poll_interval_seconds: 60
+
+run_retries:
+  enabled: true
+  max_retries: 1
+
+retention:
+  schedule:
+    purge_after_days:
+      skipped: 7
+      failure: 30
+      success: 14
+  sensor:
+    purge_after_days:
+      skipped: 7
+      failure: 30
+      success: 14

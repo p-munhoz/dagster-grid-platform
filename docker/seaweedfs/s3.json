@@ -1,7 +1,7 @@
 {
   "identities": [
     {
-      "name": "grid-admin",
+      "name": "grid-ingestion",
       "credentials": [
         {
           "accessKey": "grid-access-key",
@@ -9,6 +9,16 @@
         }
       ],
       "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    },
+    {
+      "name": "grid-compute-logs",
+      "credentials": [
+        {
+          "accessKey": "grid-logs-access-key",
+          "secretKey": "grid-logs-secret-key"
+        }
+      ],
+      "actions": ["Read:dagster-logs", "Write:dagster-logs", "List:dagster-logs"]
     }
   ]
 }

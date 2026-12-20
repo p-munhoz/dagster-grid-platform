@@ -101,6 +101,7 @@ def _slice_paris_day(df: pd.DataFrame, delivery_date: date) -> pd.DataFrame:
     kinds={"python", "json"},
     partitions_def=ENERGY_CHARTS_PARTITIONS,
     backfill_policy=dg.BackfillPolicy.single_run(),
+    pool="energy_charts",
     description="Verbatim Energy-Charts JSON, chunked up to 14 days per HTTP call on backfills.",
 )
 def landing_energy_charts_spot_prices(
