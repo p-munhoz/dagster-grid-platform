@@ -1,0 +1,16 @@
+grid_analytics:
+  target: "{{ env_var('DBT_TARGET', 'duckdb') }}"
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', '../data/warehouse/grid.duckdb') }}"
+      threads: 1
+    postgres:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: "{{ env_var('PGPORT', '5439') | int }}"
+      user: "{{ env_var('PGUSER', 'grid') }}"
+      password: "{{ env_var('PGPASSWORD', 'grid') }}"
+      dbname: "{{ env_var('PGDATABASE', 'grid_warehouse') }}"
+      schema: public
+      threads: 2

@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: "Typed warehouse tables ingested by the market_ingestion Dagster code location."
+    tables:
+      - name: energy_charts_spot_prices
+        description: "15-minute European day-ahead electricity spot prices (Energy-Charts)."
+      - name: esett_imbalance_prices
+        description: "15-minute Nordic imbalance settlement prices (eSett EXP14)."
+      - name: esett_production_volumes
+        description: "15-minute Nordic production volumes by fuel type (eSett EXP16)."
+      - name: open_meteo_hourly_weather
+        description: "Hourly wind, temperature, and radiation observations (Open-Meteo)."

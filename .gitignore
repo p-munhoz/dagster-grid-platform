@@ -11,3 +11,6 @@ data/
 *.duckdb.lock
 .DS_Store
 .env
+dbt_grid/target/
+dbt_grid/logs/
+dbt_grid/.user.yml

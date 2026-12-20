@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: mart_european_grid_daily
+    description: >
+      Daily cross-market European grid summary combining French spot prices,
+      Sweden SE3 imbalance prices and total grid generation, and Stockholm weather.
+    columns:
+      - name: delivery_date
+        tests:
+          - not_null
+          - unique

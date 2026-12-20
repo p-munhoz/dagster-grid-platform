@@ -6,8 +6,8 @@ import duckdb
 import pandas as pd
 import pytest
 
-from grid_platform.definitions import CODE_LOCATIONS
 from grid_platform.definitions import defs as merged_defs
+from grid_platform.definitions import get_code_locations
 from grid_platform.discovery import validate_code_locations
 from grid_platform.factory import SourceSpec, build_ingestion_assets
 from grid_platform.locations.grid_analytics import defs as analytics_defs
@@ -98,14 +98,21 @@ def test_asset_factory_generates_working_check_before_write_pipeline(tmp_path: P
 
 
 def test_code_locations_auto_discovery_and_isolation() -> None:
-    owned = validate_code_locations(CODE_LOCATIONS)
+    owned = validate_code_locations(get_code_locations())
 
     # market_ingestion owns all 6 landing + 6 raw assets (12 total).
     assert len(owned["market_ingestion"]) == 12
-    assert owned["grid_analytics"] == {dg.AssetKey("sweden_temp_vs_generation_daily")}
+    assert owned["grid_analytics"] == {
+        dg.AssetKey("sweden_temp_vs_generation_daily"),
+        dg.AssetKey("stg_energy_charts_spot_prices"),
+        dg.AssetKey("stg_esett_imbalance_prices"),
+        dg.AssetKey("stg_esett_production_volumes"),
+        dg.AssetKey("stg_open_meteo_weather"),
+        dg.AssetKey("mart_european_grid_daily"),
+    }
 
-    # grid_analytics only wires the warehouse resource (no API clients or storage needed).
-    assert set((analytics_defs.resources or {}).keys()) == {"warehouse"}
+    # grid_analytics only wires warehouse + dbt (no API clients or S3 storage needed).
+    assert set((analytics_defs.resources or {}).keys()) == {"warehouse", "dbt"}
 
     # Every code location and the merged convenience Definitions resolve cleanly.
     ingestion_defs.resolve_all_job_defs()

@@ -101,6 +101,7 @@ services:
     command: ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4001", "-m", "grid_platform.locations.grid_analytics"]
     environment:
       GRID_WAREHOUSE_BACKEND: postgres
+      DBT_TARGET: postgres
       PGHOST: postgres
       PGPORT: "5432"
       PGDATABASE: grid_warehouse

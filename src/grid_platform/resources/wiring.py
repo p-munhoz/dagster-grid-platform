@@ -1,5 +1,8 @@
 import os
+from pathlib import Path
 from typing import Any
+
+from dagster_dbt import DbtCliResource
 
 from grid_platform.resources.alerts import AlertWebhookResource
 from grid_platform.resources.elexon import ElexonClientResource
@@ -48,6 +51,20 @@ def build_warehouse_resource(data_dir: str | None = None) -> BaseWarehouseResour
     return DuckDBWarehouseResource(db_path=f"{resolved_dir}/warehouse/grid.duckdb")
 
 
+def build_dbt_resource(data_dir: str | None = None) -> DbtCliResource:
+    from grid_platform.assets.dbt import dbt_project
+
+    resolved_dir = data_dir or os.getenv("GRID_DATA_DIR", "data")
+    backend = os.getenv("GRID_WAREHOUSE_BACKEND", "duckdb").lower()
+    target = "postgres" if backend == "postgres" else "duckdb"
+    if target == "duckdb":
+        os.environ.setdefault(
+            "DBT_DUCKDB_PATH",
+            str((Path(resolved_dir) / "warehouse" / "grid.duckdb").resolve()),
+        )
+    return DbtCliResource(project_dir=dbt_project, target=target)
+
+
 def build_ingestion_resources() -> dict[str, Any]:
     storage = build_storage_resource()
     warehouse = build_warehouse_resource()
@@ -75,4 +92,5 @@ def build_ingestion_resources() -> dict[str, Any]:
 def build_analytics_resources() -> dict[str, Any]:
     return {
         "warehouse": build_warehouse_resource(),
+        "dbt": build_dbt_resource(),
     }

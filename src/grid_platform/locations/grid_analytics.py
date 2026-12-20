@@ -5,6 +5,7 @@ from grid_platform.resources.wiring import build_analytics_resources
 
 ANALYTICS_MODULES = [
     "grid_platform.assets.analytics",
+    "grid_platform.assets.dbt",
 ]
 
 _discovered = discover_in_modules(ANALYTICS_MODULES)

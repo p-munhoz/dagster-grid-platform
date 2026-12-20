@@ -1,4 +1,4 @@
-.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test lint check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
+.PHONY: init-dagster-home sync dev dev-workspace dev-docker dev-grpc up down test lint dbt-parse materialize-dbt check-grpc materialize-dst backfill-autumn materialize-exp16 materialize-part4 flake-ok flake-fail-twice flake-down flake-corrupt check-db check-pg check-s3 check-alerts check-http-audit
 
 export DAGSTER_HOME ?= $(CURDIR)/dagster_home
 
@@ -31,6 +31,12 @@ test:
 
 lint:
 	uv run ruff check src tests services
+
+dbt-parse:
+	uv run dbt parse --project-dir dbt_grid --profiles-dir dbt_grid
+
+materialize-dbt: | init-dagster-home
+	uv run dagster asset materialize --select 'stg_energy_charts_spot_prices,stg_esett_imbalance_prices,stg_esett_production_volumes,stg_open_meteo_weather,mart_european_grid_daily' -m grid_platform.definitions
 
 check-grpc:
 	uv run dagster api grpc-health-check -h localhost -p 4000
